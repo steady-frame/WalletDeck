@@ -1,5 +1,6 @@
 package com.walletdeck.app.ui
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -7,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,11 +39,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.FlipCameraAndroid
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,13 +67,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.walletdeck.app.data.CardEntity
 import com.walletdeck.app.data.CardNetwork
+import com.walletdeck.app.data.CardScannerProcessor
+import com.walletdeck.app.data.CardTemplateEntity
 import com.walletdeck.app.data.CardType
 import com.walletdeck.app.data.ImageStorage
 import com.walletdeck.app.ui.theme.WalletColors
@@ -78,6 +88,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun CardEditScreen(
     initialCard: CardEntity?,
+    templates: List<CardTemplateEntity>,
+    pendingScanResult: CardScanResult?,
+    onConsumeScanResult: () -> Unit,
+    onOpenScanner: (CardType) -> Unit,
+    onDeleteTemplate: (CardTemplateEntity) -> Unit,
     onBack: () -> Unit,
     onSave: (CardEntity) -> Unit,
     onLaunchingExternalPicker: () -> Unit,
@@ -101,6 +116,10 @@ fun CardEditScreen(
     var gradientId by remember { mutableStateOf(initialCard?.gradientId ?: CardAssets.gradientPresets.first().id) }
     var customImageFileName by remember { mutableStateOf(initialCard?.customImageFileName) }
     var hideFrontOverlay by remember { mutableStateOf(initialCard?.hideFrontOverlay ?: false) }
+    var showPureImageCornerBadge by remember { mutableStateOf(initialCard?.showPureImageCornerBadge ?: false) }
+    var customBackStartColor by remember { mutableStateOf(initialCard?.customBackStartColor) }
+    var customBackEndColor by remember { mutableStateOf(initialCard?.customBackEndColor) }
+    var customAccentColor by remember { mutableStateOf(initialCard?.customAccentColor) }
 
     // 追踪本次会话新生成的临时图片，取消保存时自动清理孤儿文件
     var newlyCreatedImageFiles by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -113,6 +132,32 @@ fun CardEditScreen(
     var previewFlipped by remember { mutableStateOf(false) }
     var previewSensitiveVisible by remember { mutableStateOf(true) }
 
+    // 接收「扫描实体卡」返回结果：自动启用纯图模式、应用提取主色与分类
+    LaunchedEffect(pendingScanResult) {
+        if (pendingScanResult != null) {
+            customImageFileName = pendingScanResult.cardImageFileName
+            newlyCreatedImageFiles = newlyCreatedImageFiles + pendingScanResult.cardImageFileName
+            selectedCardType = pendingScanResult.cardType
+            if (!pendingScanResult.cardType.isBankCard) {
+                selectedNetwork = CardNetwork.OTHER
+            }
+            customBackStartColor = pendingScanResult.backGradientStartArgb
+            customBackEndColor = pendingScanResult.backGradientEndArgb
+            customAccentColor = pendingScanResult.accentColorArgb
+            hideFrontOverlay = true
+            if (bankName.isBlank() && !pendingScanResult.savedTemplateName.isNullOrBlank()) {
+                bankName = pendingScanResult.savedTemplateName
+            }
+            val tip = if (pendingScanResult.savedTemplateName != null) {
+                "已应用扫描卡面（纯图模式 + 自动主色配色）并存入模板「${pendingScanResult.savedTemplateName}」"
+            } else {
+                "已应用扫描卡面（纯图模式 + 自动主色配色）"
+            }
+            onToast(tip)
+            onConsumeScanResult()
+        }
+    }
+
     val handleCancel: () -> Unit = {
         scope.launch {
             newlyCreatedImageFiles.forEach { file ->
@@ -124,7 +169,7 @@ fun CardEditScreen(
 
     BackHandler(onBack = handleCancel)
 
-    // Android 14 Photo Picker（无需 READ_EXTERNAL_STORAGE 权限），自动 1.586:1 居中裁剪至 filesDir
+    // Android Photo Picker（自动裁剪 1.586:1 WebP 并同步用 Palette 提取背面主色）
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -134,7 +179,13 @@ fun CardEditScreen(
                 if (savedFileName != null) {
                     customImageFileName = savedFileName
                     newlyCreatedImageFiles = newlyCreatedImageFiles + savedFileName
-                    onToast("已自动按银行卡 1.586:1 比例裁剪并存入私有目录")
+                    ImageStorage.loadBitmap(context, savedFileName)?.let { bmp ->
+                        val extracted = CardScannerProcessor.extractPalette(bmp)
+                        customBackStartColor = extracted.backStartArgb
+                        customBackEndColor = extracted.backEndArgb
+                        customAccentColor = extracted.accentArgb
+                    }
+                    onToast("已裁剪为 1.586:1 卡面并自动提取背面配色")
                 } else {
                     onToast("图片解析失败，请换一张本地照片重试")
                 }
@@ -144,14 +195,20 @@ fun CardEditScreen(
 
     val previewCard = CardEntity(
         id = initialCard?.id ?: 0L,
-        bankName = bankName.ifBlank { "发卡银行名称" },
-        alias = alias.ifBlank { "卡片别名（如 经典白金卡）" },
+        bankName = bankName.ifBlank {
+            if (selectedCardType.isBankCard) "发卡银行名称" else "品牌 / 发卡机构"
+        },
+        alias = alias.ifBlank { "卡片别名（如 ${selectedCardType.displayName}）" },
         lastFourDigits = lastFourDigits.ifBlank { "8888" },
         network = selectedNetwork.name,
         cardType = selectedCardType.name,
         expiryDate = expiryDate,
-        billingDay = billingDayText.toIntOrNull()?.takeIf { it in 1..31 },
-        repaymentDay = repaymentDayText.toIntOrNull()?.takeIf { it in 1..31 },
+        billingDay = if (selectedCardType.supportsBillingCycle) {
+            billingDayText.toIntOrNull()?.takeIf { it in 1..31 }
+        } else null,
+        repaymentDay = if (selectedCardType.supportsBillingCycle) {
+            repaymentDayText.toIntOrNull()?.takeIf { it in 1..31 }
+        } else null,
         annualFeeRule = annualFeeRule,
         perksMemo = perksMemo,
         boundPlatforms = selectedPlatforms.joinToString(","),
@@ -159,6 +216,10 @@ fun CardEditScreen(
         gradientId = gradientId,
         customImageFileName = customImageFileName,
         hideFrontOverlay = hideFrontOverlay && customImageFileName != null,
+        showPureImageCornerBadge = showPureImageCornerBadge && hideFrontOverlay && customImageFileName != null,
+        customBackStartColor = customBackStartColor,
+        customBackEndColor = customBackEndColor,
+        customAccentColor = customAccentColor,
         sortOrder = initialCard?.sortOrder ?: 0,
         createdAt = initialCard?.createdAt ?: System.currentTimeMillis()
     )
@@ -198,7 +259,6 @@ fun CardEditScreen(
             Button(
                 onClick = {
                     if (!canSave) return@Button
-                    // 清理本次编辑过程中被再次替换掉的临时图片
                     val unusedTempFiles = newlyCreatedImageFiles.filter { it != customImageFileName }
                     scope.launch {
                         unusedTempFiles.forEach { ImageStorage.deleteImage(context, it) }
@@ -229,7 +289,7 @@ fun CardEditScreen(
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 实时 3D 卡面预览区（点击可正反翻转）
+            // 实时 3D 卡面预览区（点击可正反翻转查看 Palette 背面配色效果）
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CardView(
                     card = previewCard,
@@ -252,15 +312,94 @@ fun CardEditScreen(
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = if (previewFlipped) "当前预览：背面（点击卡片切回正面）" else "当前预览：正面（点击卡片预览背面 3D 翻转）",
+                        text = if (previewFlipped) "当前预览：背面（点击卡片切回正面）" else "当前预览：正面（点击卡片预览背面 3D 翻转与主色渐变）",
                         color = WalletColors.TextMuted,
                         fontSize = 11.sp
                     )
                 }
             }
 
-            // 卡面外观定制（精修实体卡预设 + 相册自定义裁剪 + 纯卡面图片模式）
-            SectionCard(title = "实体卡面预设与自定义") {
+            // 卡面外观定制（我的扫描模板库 + 精修实体卡预设 + 拍照扫描实体卡 + 相册导入 + 纯图模式）
+            SectionCard(title = "实体卡面与我的模板库") {
+                // 扫描实体卡 / 相册选图快捷入口
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = { onOpenScanner(selectedCardType) },
+                        modifier = Modifier.weight(1.15f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.CropFree, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("扫描实体卡", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            onLaunchingExternalPicker()
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("相册选图", fontSize = 12.sp)
+                    }
+                }
+
+                // 个人模板库复用区（当用户保存过自定义模板时展示）
+                if (templates.isNotEmpty()) {
+                    Text(
+                        text = "我的模板库（点击一键复用）",
+                        color = WalletColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        templates.forEach { template ->
+                            TemplateThumbnailItem(
+                                template = template,
+                                onSelect = {
+                                    scope.launch {
+                                        val cloned = ImageStorage.cloneTemplateImageToCard(context, template.imageFileName)
+                                        if (cloned != null) {
+                                            customImageFileName = cloned
+                                            newlyCreatedImageFiles = newlyCreatedImageFiles + cloned
+                                            selectedCardType = template.cardTypeEnum()
+                                            if (!template.cardTypeEnum().isBankCard) {
+                                                selectedNetwork = CardNetwork.OTHER
+                                            }
+                                            customBackStartColor = template.backGradientStartArgb
+                                            customBackEndColor = template.backGradientEndArgb
+                                            customAccentColor = template.accentColorArgb
+                                            hideFrontOverlay = true
+                                            onToast("已套用模板「${template.name}」")
+                                        }
+                                    }
+                                },
+                                onDelete = { onDeleteTemplate(template) }
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = WalletColors.SurfaceBorder.copy(alpha = 0.6f))
+                }
+
+                // 内置精修实体卡预设
+                Text(
+                    text = "内置精修卡面预设",
+                    color = WalletColors.TextSecondary,
+                    fontSize = 12.sp
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -278,6 +417,10 @@ fun CardEditScreen(
                                     gradientId = preset.id
                                     customImageFileName = null
                                     hideFrontOverlay = false
+                                    showPureImageCornerBadge = false
+                                    customBackStartColor = null
+                                    customBackEndColor = null
+                                    customAccentColor = null
                                     preset.defaultNetwork?.let { selectedNetwork = it }
                                     preset.defaultCardType?.let { selectedCardType = it }
                                 }
@@ -330,90 +473,141 @@ fun CardEditScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            onLaunchingExternalPicker()
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
+                // 上传或扫描自定义卡面图片后：提供「纯卡面图片模式」与「可选角标」及「恢复预设」
+                AnimatedVisibility(visible = customImageFileName != null) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 4.dp)
                     ) {
-                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("从相册自定义卡面（1.586:1）", fontSize = 12.sp)
-                    }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(WalletColors.SurfaceElevated.copy(alpha = 0.72f))
+                                .border(1.dp, WalletColors.SurfaceBorder, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "隐藏正面默认文字与 Logo（纯图模式）",
+                                    color = WalletColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "正面完整展示扫描/上传的实体卡图，避免与图片自带 Logo 重叠",
+                                    color = WalletColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Switch(
+                                checked = hideFrontOverlay,
+                                onCheckedChange = { hideFrontOverlay = it }
+                            )
+                        }
 
-                    if (customImageFileName != null) {
+                        AnimatedVisibility(visible = hideFrontOverlay) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(WalletColors.SurfaceElevated.copy(alpha = 0.45f))
+                                    .border(1.dp, WalletColors.SurfaceBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "右下角保留尾号 / 角标备注",
+                                        color = WalletColors.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "在纯图正面右下角叠放轻巧半透明尾号胶囊，便于区分多张同款卡",
+                                        color = WalletColors.TextSecondary,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Switch(
+                                    checked = showPureImageCornerBadge,
+                                    onCheckedChange = { showPureImageCornerBadge = it }
+                                )
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = {
                                 customImageFileName = null
                                 hideFrontOverlay = false
+                                showPureImageCornerBadge = false
+                                customBackStartColor = null
+                                customBackEndColor = null
+                                customAccentColor = null
                             },
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("恢复预设", fontSize = 12.sp)
+                            Text("移除自定义图片并恢复内置预设", fontSize = 12.sp)
                         }
-                    }
-                }
-
-                // 上传自定义卡面图片后展示「纯卡面图片模式」开关
-                AnimatedVisibility(visible = customImageFileName != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(WalletColors.SurfaceElevated.copy(alpha = 0.72f))
-                            .border(1.dp, WalletColors.SurfaceBorder, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "隐藏正面默认文字与 Logo",
-                                color = WalletColors.TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "纯卡面图片模式：仅完整展示上传的实体卡图，避免与图片自带 Logo 重叠（翻转背面仍可查看全部详情）",
-                                color = WalletColors.TextSecondary,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Switch(
-                            checked = hideFrontOverlay,
-                            onCheckedChange = { hideFrontOverlay = it }
-                        )
                     }
                 }
             }
 
-            // 基本卡片信息
+            // 基本卡片信息（全卡种智能适配字段）
             SectionCard(title = "基本信息") {
+                Text("卡片类型", color = WalletColors.TextSecondary, fontSize = 12.sp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CardType.entries.forEach { type ->
+                        FilterChip(
+                            selected = selectedCardType == type,
+                            onClick = {
+                                selectedCardType = type
+                                if (!type.isBankCard) {
+                                    selectedNetwork = CardNetwork.OTHER
+                                }
+                            },
+                            label = { Text(type.displayName, fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = WalletColors.OfflineGreen.copy(alpha = 0.22f),
+                                selectedLabelColor = WalletColors.OfflineGreen
+                            )
+                        )
+                    }
+                }
+
                 WalletTextField(
                     value = bankName,
                     onValueChange = { bankName = it },
-                    label = "发卡银行 *",
-                    placeholder = "例如：招商银行、众安银行、汇丰银行"
+                    label = if (selectedCardType.isBankCard) "发卡银行 *" else "品牌 / 发卡机构 *",
+                    placeholder = when (selectedCardType) {
+                        CardType.TRANSIT -> "例如：岭南通、合肥通、八达通"
+                        CardType.FUEL -> "例如：中国石化、中国石油、壳牌"
+                        CardType.MEMBERSHIP -> "例如：山姆会员、星巴克、麦德龙"
+                        CardType.OTHER -> "例如：小区门禁、健身房、图书馆"
+                        else -> "例如：招商银行、众安银行、汇丰银行"
+                    }
                 )
                 WalletTextField(
                     value = alias,
                     onValueChange = { alias = it },
                     label = "卡片别名 *",
-                    placeholder = "例如：招行经典白、境外返现主力卡"
+                    placeholder = when (selectedCardType) {
+                        CardType.TRANSIT -> "例如：日常通勤交通卡"
+                        CardType.FUEL -> "例如：95号汽油充值卡"
+                        CardType.MEMBERSHIP -> "例如：卓越会员储值卡"
+                        else -> "例如：招行经典白、境外返现主力卡"
+                    }
                 )
 
                 Row(
@@ -447,86 +641,86 @@ fun CardEditScreen(
                     )
                 }
 
-                Text("卡组织", color = WalletColors.TextSecondary, fontSize = 12.sp)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CardNetwork.entries.forEach { net ->
-                        FilterChip(
-                            selected = selectedNetwork == net,
-                            onClick = { selectedNetwork = net },
-                            label = { Text(net.displayName, fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = WalletColors.Primary.copy(alpha = 0.22f),
-                                selectedLabelColor = WalletColors.Primary
-                            )
-                        )
-                    }
-                }
-
-                Text("卡片类型", color = WalletColors.TextSecondary, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CardType.entries.forEach { type ->
-                        FilterChip(
-                            selected = selectedCardType == type,
-                            onClick = { selectedCardType = type },
-                            label = { Text(type.displayName, fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = WalletColors.OfflineGreen.copy(alpha = 0.22f),
-                                selectedLabelColor = WalletColors.OfflineGreen
-                            )
-                        )
+                // 银行卡显示卡组织选择；非银行卡默认归入「其他」可按需隐藏以减少干扰
+                AnimatedVisibility(visible = selectedCardType.isBankCard) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("卡组织", color = WalletColors.TextSecondary, fontSize = 12.sp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CardNetwork.entries.forEach { net ->
+                                FilterChip(
+                                    selected = selectedNetwork == net,
+                                    onClick = { selectedNetwork = net },
+                                    label = { Text(net.displayName, fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = WalletColors.Primary.copy(alpha = 0.22f),
+                                        selectedLabelColor = WalletColors.Primary
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // 背面详情：账单日、年费、权益、绑定平台、客服电话
-            SectionCard(title = "背面权益与账单信息") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    WalletTextField(
-                        value = billingDayText,
-                        onValueChange = { input ->
-                            val digits = input.filter { it.isDigit() }.take(2)
-                            if (digits.isEmpty() || (digits.toIntOrNull() in 1..31)) {
-                                billingDayText = digits
-                            }
-                        },
-                        label = "账单日 (1-31)",
-                        placeholder = "5",
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier.weight(1f)
-                    )
-                    WalletTextField(
-                        value = repaymentDayText,
-                        onValueChange = { input ->
-                            val digits = input.filter { it.isDigit() }.take(2)
-                            if (digits.isEmpty() || (digits.toIntOrNull() in 1..31)) {
-                                repaymentDayText = digits
-                            }
-                        },
-                        label = "还款日 (1-31)",
-                        placeholder = "23",
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier.weight(1f)
-                    )
+            // 背面详情：信用卡才显示账单日/还款日，交通卡/加油卡/会员卡自动隐藏
+            SectionCard(title = "背面权益与详情备忘") {
+                AnimatedVisibility(visible = selectedCardType.supportsBillingCycle) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        WalletTextField(
+                            value = billingDayText,
+                            onValueChange = { input ->
+                                val digits = input.filter { it.isDigit() }.take(2)
+                                if (digits.isEmpty() || (digits.toIntOrNull() in 1..31)) {
+                                    billingDayText = digits
+                                }
+                            },
+                            label = "账单日 (1-31)",
+                            placeholder = "5",
+                            keyboardType = KeyboardType.Number,
+                            modifier = Modifier.weight(1f)
+                        )
+                        WalletTextField(
+                            value = repaymentDayText,
+                            onValueChange = { input ->
+                                val digits = input.filter { it.isDigit() }.take(2)
+                                if (digits.isEmpty() || (digits.toIntOrNull() in 1..31)) {
+                                    repaymentDayText = digits
+                                }
+                            },
+                            label = "还款日 (1-31)",
+                            placeholder = "23",
+                            keyboardType = KeyboardType.Number,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 WalletTextField(
                     value = annualFeeRule,
                     onValueChange = { annualFeeRule = it },
-                    label = "年费规则",
-                    placeholder = "例如：首年免年费，刷满 6 笔免次年年费"
+                    label = if (selectedCardType.isBankCard) "年费规则" else "押金 / 年费 / 有效期规则",
+                    placeholder = if (selectedCardType.isBankCard) {
+                        "例如：首年免年费，刷满 6 笔免次年年费"
+                    } else {
+                        "例如：押金 20 元 / 每年 6 月续费 260 元"
+                    }
                 )
 
                 WalletTextField(
                     value = perksMemo,
                     onValueChange = { perksMemo = it },
-                    label = "返现与权益备忘",
-                    placeholder = "例如：最红星期五、笔笔返现达标时间、机场贵宾厅次数",
+                    label = if (selectedCardType.isBankCard) "返现与权益备忘" else "折扣、充值与使用备忘",
+                    placeholder = if (selectedCardType.isBankCard) {
+                        "例如：最红星期五、笔笔返现达标时间、机场贵宾厅次数"
+                    } else {
+                        "例如：每月满 15 次乘车享 6 折 / 周五加油立减"
+                    },
                     singleLine = false,
                     minLines = 3
                 )
@@ -535,11 +729,10 @@ fun CardEditScreen(
                     value = customerServicePhone,
                     onValueChange = { customerServicePhone = it },
                     label = "客服电话",
-                    placeholder = "例如：95555 或 400-820-5555",
+                    placeholder = "例如：95555 或 95105888",
                     keyboardType = KeyboardType.Phone
                 )
 
-                // 已绑定平台标签管理
                 Text("已绑定平台标签", color = WalletColors.TextSecondary, fontSize = 12.sp)
                 val allTagOptions = remember(selectedPlatforms) {
                     (CardAssets.commonPlatformTags + selectedPlatforms).distinct()
@@ -582,7 +775,7 @@ fun CardEditScreen(
                         value = customPlatformInput,
                         onValueChange = { customPlatformInput = it },
                         label = "添加自定义平台标签",
-                        placeholder = "如：云闪付、Netflix",
+                        placeholder = "如：云闪付、羊城通小程序",
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
@@ -609,6 +802,84 @@ fun CardEditScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun TemplateThumbnailItem(
+    template: CardTemplateEntity,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val context = LocalContext.current
+    var bmp by remember(template.imageFileName) {
+        mutableStateOf<Bitmap?>(ImageStorage.getCachedTemplateBitmap(template.imageFileName))
+    }
+    LaunchedEffect(template.imageFileName) {
+        bmp = ImageStorage.loadTemplateBitmap(context, template.imageFileName)
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .width(92.dp)
+            .clickable(onClick = onSelect)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(90.dp)
+                .height(56.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(WalletColors.SurfaceElevated)
+                .border(
+                    width = 1.dp,
+                    color = template.accentColorArgb?.let { Color(it).copy(alpha = 0.65f) }
+                        ?: WalletColors.SurfaceBorder,
+                    shape = RoundedCornerShape(10.dp)
+                )
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp!!.asImageBitmap(),
+                    contentDescription = template.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            // 右上角轻量删除模板按钮
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .clickable(onClick = onDelete),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "删除模板",
+                    tint = Color.White,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+        }
+        Text(
+            text = template.name,
+            color = WalletColors.TextPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = template.cardTypeEnum().displayName,
+            color = WalletColors.TextMuted,
+            fontSize = 9.sp,
+            maxLines = 1
+        )
     }
 }
 

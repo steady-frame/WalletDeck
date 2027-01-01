@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
@@ -127,6 +128,7 @@ fun WalletScreen(
     onCollapseCard: () -> Unit,
     onToggleFlip: (Long) -> Unit,
     onToggleSensitive: (Long) -> Unit,
+    onScanCard: () -> Unit,
     onAddCard: () -> Unit,
     onEditCard: (CardEntity) -> Unit,
     onDeleteCard: (CardEntity) -> Unit,
@@ -202,9 +204,10 @@ fun WalletScreen(
                 .statusBarsPadding()
                 .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
-            // 1. 顶部栏：WalletDeck + 纯离线标识 + 添加按钮 + 设置按钮
+            // 1. 顶部栏：WalletDeck + 纯离线标识 + 扫描实体卡 + 添加按钮 + 设置按钮
             WalletTopBar(
                 cardCount = uiState.allCards.size,
+                onScanClick = onScanCard,
                 onAddClick = onAddCard,
                 onSettingsClick = { showSettingsSheet = true },
                 onOfflineBadgeClick = {
@@ -229,6 +232,7 @@ fun WalletScreen(
                 if (uiState.filteredCards.isEmpty()) {
                     EmptyWalletPlaceholder(
                         hasAnyCards = uiState.allCards.isNotEmpty(),
+                        onScanCard = onScanCard,
                         onAddCard = onAddCard,
                         onResetFilters = {
                             onSelectNetwork(null)
@@ -357,6 +361,7 @@ fun WalletScreen(
 @Composable
 private fun WalletTopBar(
     cardCount: Int,
+    onScanClick: () -> Unit,
     onAddClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onOfflineBadgeClick: () -> Unit
@@ -420,6 +425,23 @@ private fun WalletTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Surface(
+                onClick = onScanClick,
+                shape = CircleShape,
+                color = WalletColors.SurfaceElevated,
+                border = BorderStroke(1.dp, WalletColors.Primary.copy(alpha = 0.45f)),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.CropFree,
+                        contentDescription = "扫描实体卡",
+                        tint = WalletColors.Primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
             Surface(
                 onClick = onAddClick,
                 shape = CircleShape,
@@ -979,6 +1001,7 @@ private fun QuickActionItem(
 @Composable
 private fun EmptyWalletPlaceholder(
     hasAnyCards: Boolean,
+    onScanCard: () -> Unit,
     onAddCard: () -> Unit,
     onResetFilters: () -> Unit
 ) {
@@ -1018,10 +1041,17 @@ private fun EmptyWalletPlaceholder(
                 Text("重置筛选条件")
             }
         } else {
-            Button(onClick = onAddCard) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("添加第一张卡片")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onScanCard) {
+                    Icon(Icons.Rounded.CropFree, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("扫描实体卡")
+                }
+                OutlinedButton(onClick = onAddCard) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("手动添加")
+                }
             }
         }
     }

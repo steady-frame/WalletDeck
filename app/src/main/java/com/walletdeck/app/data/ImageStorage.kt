@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
@@ -16,61 +17,126 @@ import kotlin.math.roundToInt
 
 /**
  * 私有目录图片管理器：
- * - 所有自定义卡面图片仅存储于 context.filesDir/card_backgrounds/
- * - 自动居中裁剪为标准银行卡 1.586 : 1 比例（ISO/IEC 7810 ID-1）
+ * - 自定义卡面存储于 context.filesDir/card_backgrounds/
+ * - 个人扫描模板存储于 context.filesDir/card_templates/（WebP 轻量压缩，支持圆角透明通道）
+ * - 自动裁剪为标准银行卡 1.586 : 1 比例（ISO/IEC 7810 ID-1）
  * - 内置 LruCache，确保小米 14 120Hz 高刷滑动零卡顿
  */
 object ImageStorage {
 
-    private const val DIR_NAME = "card_backgrounds"
+    private const val DIR_CARDS = "card_backgrounds"
+    private const val DIR_TEMPLATES = "card_templates"
     const val CARD_ASPECT_RATIO = 1.586f
-    private const val TARGET_WIDTH = 1200
-    private const val TARGET_HEIGHT = 756 // 1200 / 1.586 ≈ 756.6
+    const val TARGET_WIDTH = 1200
+    const val TARGET_HEIGHT = 756 // 1200 / 1.586 ≈ 756.6
 
     private val memoryCache: LruCache<String, Bitmap> by lazy {
         val maxKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
-        val cacheSizeKb = (maxKb / 10).coerceAtLeast(8 * 1024)
+        val cacheSizeKb = (maxKb / 10).coerceAtLeast(10 * 1024)
         object : LruCache<String, Bitmap>(cacheSizeKb) {
             override fun sizeOf(key: String, bitmap: Bitmap): Int = bitmap.byteCount / 1024
         }
     }
 
-    private fun backgroundDir(context: Context): File {
-        val dir = File(context.filesDir, DIR_NAME)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        return dir
-    }
+    private fun backgroundDir(context: Context): File =
+        File(context.filesDir, DIR_CARDS).apply { if (!exists()) mkdirs() }
+
+    private fun templateDir(context: Context): File =
+        File(context.filesDir, DIR_TEMPLATES).apply { if (!exists()) mkdirs() }
 
     fun getFile(context: Context, fileName: String): File {
-        // 防止路径穿越，仅允许纯文件名
         val safeName = File(fileName).name
         return File(backgroundDir(context), safeName)
     }
 
+    fun getTemplateFile(context: Context, fileName: String): File {
+        val safeName = File(fileName).name
+        return File(templateDir(context), safeName)
+    }
+
     /**
-     * 通过 Android Photo Picker 返回的 Uri 读取图片，自动裁剪为 1.586:1 并保存到应用私有目录。
+     * 将已透视矫正/隐私涂抹完成的 Bitmap 压缩为轻量 WebP 存入 card_backgrounds/。
+     */
+    suspend fun saveBitmapAsCardWebP(context: Context, bitmap: Bitmap, quality: Int = 88): String =
+        withContext(Dispatchers.IO) {
+            val fileName = "card_${UUID.randomUUID()}.webp"
+            val outFile = getFile(context, fileName)
+            writeWebP(bitmap, outFile, quality)
+            memoryCache.put("card:$fileName", bitmap)
+            fileName
+        }
+
+    /**
+     * 将扫描卡面压缩为 WebP 存入个人模板库目录 card_templates/。
+     */
+    suspend fun saveBitmapAsTemplateWebP(context: Context, bitmap: Bitmap, quality: Int = 88): String =
+        withContext(Dispatchers.IO) {
+            val fileName = "tpl_${UUID.randomUUID()}.webp"
+            val outFile = getTemplateFile(context, fileName)
+            writeWebP(bitmap, outFile, quality)
+            memoryCache.put("tpl:$fileName", bitmap)
+            fileName
+        }
+
+    /**
+     * 复用模板时克隆一份到 card_backgrounds/，确保后续删除模板不影响已创建的卡片。
+     */
+    suspend fun cloneTemplateImageToCard(context: Context, templateFileName: String): String? =
+        withContext(Dispatchers.IO) {
+            val src = getTemplateFile(context, templateFileName)
+            if (!src.exists()) return@withContext null
+            val ext = src.extension.ifBlank { "webp" }
+            val newName = "card_${UUID.randomUUID()}.$ext"
+            val dst = getFile(context, newName)
+            src.copyTo(dst, overwrite = true)
+            memoryCache.get("tpl:$templateFileName")?.let { memoryCache.put("card:$newName", it) }
+            newName
+        }
+
+    private fun writeWebP(bitmap: Bitmap, outFile: File, quality: Int) {
+        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+        FileOutputStream(outFile).use { fos ->
+            bitmap.compress(format, quality, fos)
+            fos.flush()
+        }
+    }
+
+    /**
+     * 从 Uri 解码原图用于透视矫正（保留完整画面不裁剪，限制最大边约 1800px 兼顾清晰度与 120Hz 流畅度）。
+     */
+    suspend fun decodeUriForScanning(context: Context, sourceUri: Uri, maxSide: Int = 1800): Bitmap? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val source = ImageDecoder.createSource(context.contentResolver, sourceUri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width
+                    val h = info.size.height
+                    val longest = maxOf(w, h)
+                    if (longest > maxSide) {
+                        val scale = longest.toFloat() / maxSide.toFloat()
+                        decoder.setTargetSize(
+                            (w / scale).roundToInt().coerceAtLeast(1),
+                            (h / scale).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+        }
+
+    /**
+     * 通过 Android Photo Picker 返回的 Uri 读取图片，自动裁剪为 1.586:1 并以 WebP 保存至应用私有目录。
      */
     suspend fun importAndCropCardImage(context: Context, sourceUri: Uri): String? =
         withContext(Dispatchers.IO) {
             runCatching {
-                val source = ImageDecoder.createSource(context.contentResolver, sourceUri)
-                val decoded = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    val srcWidth = info.size.width
-                    val srcHeight = info.size.height
-                    if (srcWidth > TARGET_WIDTH * 2 || srcHeight > TARGET_HEIGHT * 2) {
-                        val scale = maxOf(
-                            srcWidth / (TARGET_WIDTH * 2f),
-                            srcHeight / (TARGET_HEIGHT * 2f)
-                        )
-                        decoder.setTargetSize(
-                            (srcWidth / scale).roundToInt().coerceAtLeast(1),
-                            (srcHeight / scale).roundToInt().coerceAtLeast(1)
-                        )
-                    }
-                }
+                val decoded = decodeUriForScanning(context, sourceUri, maxSide = TARGET_WIDTH * 2)
+                    ?: return@runCatching null
 
                 val cropped = centerCropToCardRatio(decoded)
                 if (cropped !== decoded) {
@@ -85,14 +151,7 @@ object ImageStorage {
                     cropped
                 }
 
-                val fileName = "card_${UUID.randomUUID()}.jpg"
-                val outFile = getFile(context, fileName)
-                FileOutputStream(outFile).use { fos ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 90, fos)
-                    fos.flush()
-                }
-                memoryCache.put(fileName, scaled)
-                fileName
+                saveBitmapAsCardWebP(context, scaled, quality = 88)
             }.getOrNull()
         }
 
@@ -102,12 +161,10 @@ object ImageStorage {
         val srcRatio = srcW.toFloat() / srcH.toFloat()
 
         return if (srcRatio > CARD_ASPECT_RATIO) {
-            // 原图更宽，裁切左右
             val cropW = (srcH * CARD_ASPECT_RATIO).roundToInt().coerceIn(1, srcW)
             val startX = ((srcW - cropW) / 2).coerceAtLeast(0)
             Bitmap.createBitmap(source, startX, 0, cropW, srcH)
         } else {
-            // 原图更高，裁切上下
             val cropH = (srcW / CARD_ASPECT_RATIO).roundToInt().coerceIn(1, srcH)
             val startY = ((srcH - cropH) / 2).coerceAtLeast(0)
             Bitmap.createBitmap(source, 0, startY, srcW, cropH)
@@ -116,33 +173,56 @@ object ImageStorage {
 
     suspend fun loadBitmap(context: Context, fileName: String?): Bitmap? {
         if (fileName.isNullOrBlank()) return null
-        memoryCache.get(fileName)?.let { return it }
+        val key = "card:$fileName"
+        memoryCache.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {
             val file = getFile(context, fileName)
             if (!file.exists()) return@withContext null
             BitmapFactory.decodeFile(file.absolutePath)?.also { bmp ->
-                memoryCache.put(fileName, bmp)
+                memoryCache.put(key, bmp)
             }
         }
     }
 
     fun getCachedBitmap(fileName: String?): Bitmap? {
         if (fileName.isNullOrBlank()) return null
-        return memoryCache.get(fileName)
+        return memoryCache.get("card:$fileName")
+    }
+
+    suspend fun loadTemplateBitmap(context: Context, fileName: String?): Bitmap? {
+        if (fileName.isNullOrBlank()) return null
+        val key = "tpl:$fileName"
+        memoryCache.get(key)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val file = getTemplateFile(context, fileName)
+            if (!file.exists()) return@withContext null
+            BitmapFactory.decodeFile(file.absolutePath)?.also { bmp ->
+                memoryCache.put(key, bmp)
+            }
+        }
+    }
+
+    fun getCachedTemplateBitmap(fileName: String?): Bitmap? {
+        if (fileName.isNullOrBlank()) return null
+        return memoryCache.get("tpl:$fileName")
     }
 
     suspend fun deleteImage(context: Context, fileName: String?) = withContext(Dispatchers.IO) {
         if (fileName.isNullOrBlank()) return@withContext
-        memoryCache.remove(fileName)
+        memoryCache.remove("card:$fileName")
         val file = getFile(context, fileName)
         if (file.exists()) {
             file.delete()
         }
     }
 
-    suspend fun clearAllImages(context: Context) = withContext(Dispatchers.IO) {
-        memoryCache.evictAll()
-        backgroundDir(context).listFiles()?.forEach { it.delete() }
+    suspend fun deleteTemplateImage(context: Context, fileName: String?) = withContext(Dispatchers.IO) {
+        if (fileName.isNullOrBlank()) return@withContext
+        memoryCache.remove("tpl:$fileName")
+        val file = getTemplateFile(context, fileName)
+        if (file.exists()) {
+            file.delete()
+        }
     }
 
     suspend fun encodeToBase64(context: Context, fileName: String?): String? =
@@ -158,7 +238,7 @@ object ImageStorage {
             if (base64Data.isNullOrBlank()) return@withContext null
             runCatching {
                 val bytes = Base64.decode(base64Data, Base64.NO_WRAP)
-                val fileName = "card_${UUID.randomUUID()}.jpg"
+                val fileName = "card_${UUID.randomUUID()}.webp"
                 val file = getFile(context, fileName)
                 file.writeBytes(bytes)
                 fileName

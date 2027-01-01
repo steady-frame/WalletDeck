@@ -6,10 +6,20 @@ import kotlinx.coroutines.flow.Flow
 class CardRepository(
     private val context: Context,
     private val cardDao: CardDao,
+    private val cardTemplateDao: CardTemplateDao,
     private val preferencesManager: PreferencesManager
 ) {
 
     val allCards: Flow<List<CardEntity>> = cardDao.observeAllCards()
+    val allTemplates: Flow<List<CardTemplateEntity>> = cardTemplateDao.observeAllTemplates()
+
+    suspend fun saveTemplate(template: CardTemplateEntity): Long =
+        cardTemplateDao.insertTemplate(template)
+
+    suspend fun deleteTemplate(template: CardTemplateEntity) {
+        cardTemplateDao.deleteTemplate(template)
+        ImageStorage.deleteTemplateImage(context, template.imageFileName)
+    }
 
     suspend fun ensureInitialDemoCards() {
         if (!preferencesManager.hasSeededDemoCards && cardDao.getCardCount() == 0) {

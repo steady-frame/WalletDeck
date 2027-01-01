@@ -19,7 +19,13 @@
     <!-- 生物识别权限（指纹/面容，由 androidx.biometric 兼容 Android 14 / HyperOS） -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
-    <!-- 声明生物识别硬件为可选，确保无生物识别设备也能降级使用锁屏密码 -->
+    <!-- 本地拍照扫描实体卡（运行时动态申请，离线处理不上传） -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- 声明相机与生物识别硬件为可选 -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
     <uses-feature
         android:name="android.hardware.fingerprint"
         android:required="false" />

@@ -14,8 +14,8 @@ android {
         applicationId = "com.walletdeck.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -87,6 +87,16 @@ dependencies {
 
     // 生物识别（指纹/面容解锁）
     implementation("androidx.biometric:biometric:1.1.0")
+
+    // CameraX 轻量原生拍照取景（无第三方视觉大模型依赖）
+    val cameraXVersion = "1.3.4"
+    implementation("androidx.camera:camera-core:$cameraXVersion")
+    implementation("androidx.camera:camera-camera2:$cameraXVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
+    implementation("androidx.camera:camera-view:$cameraXVersion")
+
+    // Palette API 自动提取卡面主色与对比色
+    implementation("androidx.palette:palette-ktx:1.0.0")
 
     // 本地加密 JSON 备份序列化（纯本地，无网络组件）
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

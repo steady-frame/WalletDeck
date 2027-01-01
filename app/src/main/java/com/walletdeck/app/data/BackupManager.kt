@@ -50,6 +50,10 @@ data class BackupCardRecord(
     val gradientId: String = "cmb_red",
     val customImageBase64: String? = null,
     val hideFrontOverlay: Boolean = false,
+    val showPureImageCornerBadge: Boolean = false,
+    val customBackStartColor: Int? = null,
+    val customBackEndColor: Int? = null,
+    val customAccentColor: Int? = null,
     val sortOrder: Int = 0
 )
 
@@ -100,6 +104,10 @@ object BackupManager {
                     gradientId = card.gradientId,
                     customImageBase64 = encodedImage,
                     hideFrontOverlay = card.hideFrontOverlay,
+                    showPureImageCornerBadge = card.showPureImageCornerBadge,
+                    customBackStartColor = card.customBackStartColor,
+                    customBackEndColor = card.customBackEndColor,
+                    customAccentColor = card.customAccentColor,
                     sortOrder = card.sortOrder
                 )
             }
@@ -191,6 +199,10 @@ object BackupManager {
                     gradientId = record.gradientId,
                     customImageFileName = savedImageFile,
                     hideFrontOverlay = record.hideFrontOverlay,
+                    showPureImageCornerBadge = record.showPureImageCornerBadge,
+                    customBackStartColor = record.customBackStartColor,
+                    customBackEndColor = record.customBackEndColor,
+                    customAccentColor = record.customAccentColor,
                     sortOrder = record.sortOrder.takeIf { it >= 0 } ?: index,
                     createdAt = now,
                     updatedAt = now

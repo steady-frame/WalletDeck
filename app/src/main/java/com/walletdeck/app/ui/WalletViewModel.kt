@@ -8,6 +8,7 @@ import com.walletdeck.app.data.BackupManager
 import com.walletdeck.app.data.CardEntity
 import com.walletdeck.app.data.CardNetwork
 import com.walletdeck.app.data.CardRepository
+import com.walletdeck.app.data.CardTemplateEntity
 import com.walletdeck.app.data.CardType
 import com.walletdeck.app.data.PreferencesManager
 import com.walletdeck.app.data.WalletDatabase
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 data class WalletUiState(
     val allCards: List<CardEntity> = emptyList(),
     val filteredCards: List<CardEntity> = emptyList(),
+    val templates: List<CardTemplateEntity> = emptyList(),
     val selectedNetwork: CardNetwork? = null,
     val selectedCardType: CardType? = null,
     val expandedCardId: Long? = null,
@@ -36,9 +38,11 @@ data class WalletUiState(
 class WalletViewModel(application: Application) : AndroidViewModel(application) {
 
     private val preferencesManager = PreferencesManager(application)
+    private val database = WalletDatabase.getInstance(application)
     private val repository = CardRepository(
         context = application,
-        cardDao = WalletDatabase.getInstance(application).cardDao(),
+        cardDao = database.cardDao(),
+        cardTemplateDao = database.cardTemplateDao(),
         preferencesManager = preferencesManager
     )
 
@@ -88,9 +92,10 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
 
     val uiState: StateFlow<WalletUiState> = combine(
         repository.allCards,
+        repository.allTemplates,
         filterAndSelectionFlow,
         settingsAndBusyFlow
-    ) { cards, selection, settings ->
+    ) { cards, templates, selection, settings ->
         val filtered = cards.filter { card ->
             val matchNetwork = selection.network == null || card.networkEnum() == selection.network
             val matchType = selection.cardType == null || card.cardTypeEnum() == selection.cardType
@@ -102,6 +107,7 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
         WalletUiState(
             allCards = cards,
             filteredCards = filtered,
+            templates = templates,
             selectedNetwork = selection.network,
             selectedCardType = selection.cardType,
             expandedCardId = validExpandedId,
@@ -238,6 +244,19 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
                 _toastMessage.value = err.message ?: "导入备份失败"
             }
             isBusy.value = false
+        }
+    }
+
+    fun saveTemplate(template: CardTemplateEntity) {
+        viewModelScope.launch {
+            repository.saveTemplate(template)
+        }
+    }
+
+    fun deleteTemplate(template: CardTemplateEntity) {
+        viewModelScope.launch {
+            repository.deleteTemplate(template)
+            _toastMessage.value = "已删除模板「${template.name}」"
         }
     }
 

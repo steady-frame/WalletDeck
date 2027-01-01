@@ -52,8 +52,11 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.walletdeck.app.data.CardEntity
+import com.walletdeck.app.data.CardType
 import com.walletdeck.app.data.PreferencesManager
 import com.walletdeck.app.ui.CardEditScreen
+import com.walletdeck.app.ui.CardScanResult
+import com.walletdeck.app.ui.CardScannerScreen
 import com.walletdeck.app.ui.WalletScreen
 import com.walletdeck.app.ui.WalletViewModel
 import com.walletdeck.app.ui.theme.WalletColors
@@ -78,6 +81,11 @@ class MainActivity : FragmentActivity() {
     private var isUnlocked by mutableStateOf(false)
     private var authErrorMessage by mutableStateOf<String?>(null)
     private var currentRoute by mutableStateOf<AppRoute>(AppRoute.Wallet)
+
+    // 实体卡扫描覆盖层状态：从编辑页进入时保留底层已填写表单不丢失
+    private var showScannerOverlay by mutableStateOf(false)
+    private var scannerInitialCardType by mutableStateOf(CardType.TRANSIT)
+    private var pendingScanResult by mutableStateOf<CardScanResult?>(null)
 
     // 打开系统相册或 SAF 选择器时，避免切回应用误触发重新上锁
     private var suppressNextBackgroundLock = false
@@ -114,54 +122,89 @@ class MainActivity : FragmentActivity() {
                         onUnlockClick = { triggerBiometricUnlock() }
                     )
                 } else {
-                    AnimatedContent(
-                        targetState = currentRoute,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "wallet_route_transition"
-                    ) { route ->
-                        when (route) {
-                            is AppRoute.Wallet -> {
-                                WalletScreen(
-                                    uiState = uiState,
-                                    toastMessage = toastMessage,
-                                    onClearToast = viewModel::clearMessage,
-                                    onSelectNetwork = viewModel::selectNetworkFilter,
-                                    onSelectCardType = viewModel::selectCardTypeFilter,
-                                    onExpandCard = viewModel::expandCard,
-                                    onCollapseCard = viewModel::collapseCard,
-                                    onToggleFlip = viewModel::toggleFlip,
-                                    onToggleSensitive = viewModel::toggleSensitiveInfo,
-                                    onAddCard = { currentRoute = AppRoute.EditCard(null) },
-                                    onEditCard = { card -> currentRoute = AppRoute.EditCard(card) },
-                                    onDeleteCard = viewModel::deleteCard,
-                                    onMoveCard = viewModel::moveCard,
-                                    onToggleBiometricLock = { enabled ->
-                                        viewModel.setBiometricLockEnabled(enabled)
-                                        if (!enabled) {
-                                            isUnlocked = true
-                                        }
-                                    },
-                                    onToggleScreenshotProtection = viewModel::setScreenshotProtectionEnabled,
-                                    onExportBackup = viewModel::exportEncryptedBackup,
-                                    onImportBackup = viewModel::importEncryptedBackup,
-                                    onCopyMessage = viewModel::showMessage,
-                                    onLaunchingExternalPicker = { suppressNextBackgroundLock = true }
-                                )
-                            }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AnimatedContent(
+                            targetState = currentRoute,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "wallet_route_transition"
+                        ) { route ->
+                            when (route) {
+                                is AppRoute.Wallet -> {
+                                    WalletScreen(
+                                        uiState = uiState,
+                                        toastMessage = toastMessage,
+                                        onClearToast = viewModel::clearMessage,
+                                        onSelectNetwork = viewModel::selectNetworkFilter,
+                                        onSelectCardType = viewModel::selectCardTypeFilter,
+                                        onExpandCard = viewModel::expandCard,
+                                        onCollapseCard = viewModel::collapseCard,
+                                        onToggleFlip = viewModel::toggleFlip,
+                                        onToggleSensitive = viewModel::toggleSensitiveInfo,
+                                        onScanCard = {
+                                            scannerInitialCardType = uiState.selectedCardType ?: CardType.TRANSIT
+                                            showScannerOverlay = true
+                                        },
+                                        onAddCard = { currentRoute = AppRoute.EditCard(null) },
+                                        onEditCard = { card -> currentRoute = AppRoute.EditCard(card) },
+                                        onDeleteCard = viewModel::deleteCard,
+                                        onMoveCard = viewModel::moveCard,
+                                        onToggleBiometricLock = { enabled ->
+                                            viewModel.setBiometricLockEnabled(enabled)
+                                            if (!enabled) {
+                                                isUnlocked = true
+                                            }
+                                        },
+                                        onToggleScreenshotProtection = viewModel::setScreenshotProtectionEnabled,
+                                        onExportBackup = viewModel::exportEncryptedBackup,
+                                        onImportBackup = viewModel::importEncryptedBackup,
+                                        onCopyMessage = viewModel::showMessage,
+                                        onLaunchingExternalPicker = { suppressNextBackgroundLock = true }
+                                    )
+                                }
 
-                            is AppRoute.EditCard -> {
-                                CardEditScreen(
-                                    initialCard = route.card,
-                                    onBack = { currentRoute = AppRoute.Wallet },
-                                    onSave = { updatedCard ->
-                                        viewModel.saveCard(updatedCard) {
+                                is AppRoute.EditCard -> {
+                                    CardEditScreen(
+                                        initialCard = route.card,
+                                        templates = uiState.templates,
+                                        pendingScanResult = pendingScanResult,
+                                        onConsumeScanResult = { pendingScanResult = null },
+                                        onOpenScanner = { currentType ->
+                                            scannerInitialCardType = currentType
+                                            showScannerOverlay = true
+                                        },
+                                        onDeleteTemplate = viewModel::deleteTemplate,
+                                        onBack = {
+                                            pendingScanResult = null
                                             currentRoute = AppRoute.Wallet
-                                        }
-                                    },
-                                    onLaunchingExternalPicker = { suppressNextBackgroundLock = true },
-                                    onToast = viewModel::showMessage
-                                )
+                                        },
+                                        onSave = { updatedCard ->
+                                            viewModel.saveCard(updatedCard) {
+                                                pendingScanResult = null
+                                                currentRoute = AppRoute.Wallet
+                                            }
+                                        },
+                                        onLaunchingExternalPicker = { suppressNextBackgroundLock = true },
+                                        onToast = viewModel::showMessage
+                                    )
+                                }
                             }
+                        }
+
+                        if (showScannerOverlay) {
+                            CardScannerScreen(
+                                initialCardType = scannerInitialCardType,
+                                onCancel = { showScannerOverlay = false },
+                                onSaveTemplate = viewModel::saveTemplate,
+                                onComplete = { result ->
+                                    showScannerOverlay = false
+                                    pendingScanResult = result
+                                    if (currentRoute is AppRoute.Wallet) {
+                                        currentRoute = AppRoute.EditCard(null)
+                                    }
+                                },
+                                onLaunchingExternalPicker = { suppressNextBackgroundLock = true },
+                                onToast = viewModel::showMessage
+                            )
                         }
                     }
                 }

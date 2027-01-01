@@ -189,7 +189,7 @@ object CardAssets {
             chipFinish = ChipFinish.NONE,
             isLightSurface = true,
             defaultNetwork = CardNetwork.OTHER,
-            defaultCardType = CardType.DEBIT
+            defaultCardType = CardType.TRANSIT
         ),
         // 其他经典配色（保留向下兼容）
         CardGradientPreset(

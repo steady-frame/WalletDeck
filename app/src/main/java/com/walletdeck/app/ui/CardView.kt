@@ -224,13 +224,45 @@ private fun CardFrontFace(
                 )
         )
 
-        // 3. 纯卡面图片模式：隐藏所有默认文字、芯片与 Logo，仅完整展示原图
+        // 3. 纯卡面图片模式：隐藏所有默认文字、芯片与 Logo，仅可选保留右下角轻巧尾号/角标
         if (isPureImageMode) {
+            if (card.showPureImageCornerBadge) {
+                val badgeText = when {
+                    card.lastFourDigits.isNotBlank() -> "•••• ${card.lastFourDigits}"
+                    card.alias.isNotBlank() -> card.alias
+                    else -> card.cardTypeEnum().displayName
+                }
+                Surface(
+                    color = Color.Black.copy(alpha = 0.48f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontSize = 11.sp,
+                        fontFamily = if (card.lastFourDigits.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
             return@Box
         }
 
-        // 4. 根据实体卡预设布局精细排版正面元素
-        val effectiveLayout = if (customBitmap != null) CardFrontLayout.STANDARD else preset.layout
+        // 4. 根据实体卡预设布局精细排版正面元素（交通卡/加油卡/会员卡自动走无芯片布局）
+        val cardType = card.cardTypeEnum()
+        val effectiveLayout = when {
+            customBitmap != null -> CardFrontLayout.STANDARD
+            cardType == com.walletdeck.app.data.CardType.TRANSIT && preset.layout != CardFrontLayout.TRANSIT_OCTOPUS ->
+                CardFrontLayout.STANDARD
+            else -> preset.layout
+        }
         when (effectiveLayout) {
             CardFrontLayout.CMB_UNIONPAY_DEBIT -> CmbUnionPayDebitFront(card = card, preset = preset)
             CardFrontLayout.CMB_MASTERCARD_DEBIT -> CmbMastercardDebitFront(card = card, preset = preset)
@@ -764,10 +796,22 @@ private fun StandardBankCardFront(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            EmvChipIcon(
-                finish = if (hasCustomPhoto) ChipFinish.GOLD else preset.chipFinish
-            )
-            if (card.billingDay != null && card.repaymentDay != null) {
+            val effectiveChip = if (card.cardTypeEnum().hidesBankChipByDefault) {
+                ChipFinish.NONE
+            } else if (hasCustomPhoto) {
+                ChipFinish.GOLD
+            } else {
+                preset.chipFinish
+            }
+            if (effectiveChip != ChipFinish.NONE) {
+                EmvChipIcon(finish = effectiveChip)
+            } else {
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+            if (card.cardTypeEnum().supportsBillingCycle &&
+                card.billingDay != null &&
+                card.repaymentDay != null
+            ) {
                 Text(
                     text = "账单 ${card.billingDay} 日 · 还款 ${card.repaymentDay} 日",
                     color = Color.White.copy(alpha = 0.72f),
@@ -843,15 +887,20 @@ private fun CardBackFace(
     val scrollState = rememberScrollState()
     val platforms = remember(card.boundPlatforms) { card.boundPlatformList() }
 
+    // 若已由 Palette 提取卡面主色，则自动采用提取出的背面渐变配色与高亮强调色
+    val backStartColor = card.customBackStartColor?.let { Color(it) } ?: Color(0xFF171B24)
+    val backEndColor = card.customBackEndColor?.let { Color(it) } ?: Color(0xFF0E1118)
+    val effectiveAccent = card.customAccentColor?.let { Color(it) } ?: preset.accentColor
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFF171B24),
-                        Color(0xFF0E1118),
-                        Color(0xFF141822)
+                        backStartColor,
+                        backEndColor,
+                        backStartColor.copy(alpha = 0.85f)
                     )
                 )
             )
@@ -859,7 +908,7 @@ private fun CardBackFace(
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        preset.accentColor.copy(alpha = 0.50f),
+                        effectiveAccent.copy(alpha = 0.55f),
                         Color.White.copy(alpha = 0.10f),
                         Color.White.copy(alpha = 0.25f)
                     )
@@ -927,7 +976,7 @@ private fun CardBackFace(
                         }
                         Text(
                             text = "$maskedDigits   |   有效期 $maskedExpiry",
-                            color = preset.accentColor,
+                            color = effectiveAccent,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Medium
@@ -958,7 +1007,9 @@ private fun CardBackFace(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (card.billingDay != null || card.repaymentDay != null) {
+                    if (card.cardTypeEnum().supportsBillingCycle &&
+                        (card.billingDay != null || card.repaymentDay != null)
+                    ) {
                         BackInfoChip(
                             label = "账单 / 还款日",
                             value = "每月 ${card.billingDay ?: "-"} 日 / ${card.repaymentDay ?: "-"} 日",
@@ -987,7 +1038,7 @@ private fun CardBackFace(
                                 .width(3.dp)
                                 .height(30.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(preset.accentColor)
+                                .background(effectiveAccent)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
@@ -1019,11 +1070,11 @@ private fun CardBackFace(
                         ) {
                             platforms.forEach { platform ->
                                 Surface(
-                                    color = preset.accentColor.copy(alpha = 0.16f),
+                                    color = effectiveAccent.copy(alpha = 0.18f),
                                     shape = RoundedCornerShape(6.dp),
                                     border = BorderStroke(
                                         0.6.dp,
-                                        preset.accentColor.copy(alpha = 0.35f)
+                                        effectiveAccent.copy(alpha = 0.42f)
                                     )
                                 ) {
                                     Text(
@@ -1093,7 +1144,7 @@ private fun CardBackFace(
                                 Icon(
                                     imageVector = Icons.Rounded.Call,
                                     contentDescription = "拨打客服电话",
-                                    tint = preset.accentColor,
+                                    tint = effectiveAccent,
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
