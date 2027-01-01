@@ -57,6 +57,8 @@ data class CardEntity(
     val gradientId: String = "cmb_red",
     /** 自定义卡面背景文件名（存储于 context.filesDir/card_backgrounds/ 下） */
     val customImageFileName: String? = null,
+    /** 纯卡面图片模式：开启后卡片正面隐藏默认文字、芯片与卡组织 Logo，仅展示上传的自定义卡面 */
+    val hideFrontOverlay: Boolean = false,
     /** 卡叠自定义排序权重（越小越靠上） */
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),

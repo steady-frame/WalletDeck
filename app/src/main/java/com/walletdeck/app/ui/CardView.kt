@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -69,8 +70,8 @@ import com.walletdeck.app.data.ImageStorage
 
 /**
  * 标准 1.586 : 1 银行卡 UI 组件，内置硬件加速 3D Y 轴翻转动画：
- * - 正面：高级渐变底色 / 私有目录自定义卡面、微光边缘高光、EMV 芯片、NFC 图标、后4位与卡组织 SVG
- * - 背面：磁条阴影、敏感信息隐藏切换、账单/还款日、年费规则、返现与权益备忘、绑定平台标签、客服电话
+ * - 正面支持「纯卡面图片模式」及 5 款精修真实实体卡面预设（金属拉丝、几何暗纹、ZA 现代风、黑金磨砂、交通/八达通无芯片风格）
+ * - 背面展示磁条阴影、敏感信息显隐切换、账单/还款日、年费规则、返现权益备忘、绑定平台标签与客服电话
  */
 @Composable
 fun CardView(
@@ -158,8 +159,10 @@ private fun CardFrontFace(
     customBitmap: Bitmap?,
     shape: RoundedCornerShape
 ) {
+    val isPureImageMode = customBitmap != null && card.hideFrontOverlay
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. 背景层：自定义卡面图 或 内置高级渐变
+        // 1. 背景层：自定义卡面图 或 精修实体卡面预设材质
         if (customBitmap != null) {
             Image(
                 bitmap = customBitmap.asImageBitmap(),
@@ -167,20 +170,22 @@ private fun CardFrontFace(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            // 柔和遮罩确保文字高可读性
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.45f),
-                                Color.Black.copy(alpha = 0.12f),
-                                Color.Black.copy(alpha = 0.62f)
+            if (!isPureImageMode) {
+                // 非纯图片模式时叠加轻柔文字可读遮罩
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.45f),
+                                    Color.Black.copy(alpha = 0.10f),
+                                    Color.Black.copy(alpha = 0.62f)
+                                )
                             )
                         )
-                    )
-            )
+                )
+            }
         } else {
             Box(
                 modifier = Modifier
@@ -189,159 +194,638 @@ private fun CardFrontFace(
                         Brush.linearGradient(
                             colors = preset.colors,
                             start = Offset.Zero,
-                            end = Offset(900f, 650f)
+                            end = Offset(950f, 650f)
                         )
                     )
             )
-            // 氛围高光光晕与斜向金属反光质感
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(preset.glowColor, Color.Transparent),
-                        center = Offset(size.width * 0.85f, size.height * 0.15f),
-                        radius = size.width * 0.58f
-                    ),
-                    radius = size.width * 0.58f,
-                    center = Offset(size.width * 0.85f, size.height * 0.15f)
-                )
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.15f),
-                            Color.Transparent,
-                            Color.White.copy(alpha = 0.05f)
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height)
-                    )
-                )
+                drawCardTexture(preset)
             }
         }
 
-        // 2. 微光边缘高光描边（Apple Wallet 立体质感）
+        // 2. 微光边缘高光描边（纯卡面图片模式同样保留柔和玻璃质感边线）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .border(
-                    width = 1.dp,
+                    width = if (isPureImageMode) 1.dp else preset.borderWidthDp.dp,
                     brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.48f),
-                            Color.White.copy(alpha = 0.10f),
-                            preset.accentColor.copy(alpha = 0.35f)
-                        )
+                        colors = if (isPureImageMode) {
+                            listOf(
+                                Color.White.copy(alpha = 0.40f),
+                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.22f)
+                            )
+                        } else {
+                            preset.borderColors
+                        }
                     ),
                     shape = shape
                 )
         )
 
-        // 3. 正面排版内容（顶部 1/3 在层叠状态下始终完整露出）
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+        // 3. 纯卡面图片模式：隐藏所有默认文字、芯片与 Logo，仅完整展示原图
+        if (isPureImageMode) {
+            return@Box
+        }
+
+        // 4. 根据实体卡预设布局精细排版正面元素
+        val effectiveLayout = if (customBitmap != null) CardFrontLayout.STANDARD else preset.layout
+        when (effectiveLayout) {
+            CardFrontLayout.CMB_UNIONPAY_DEBIT -> CmbUnionPayDebitFront(card = card, preset = preset)
+            CardFrontLayout.CMB_MASTERCARD_DEBIT -> CmbMastercardDebitFront(card = card, preset = preset)
+            CardFrontLayout.ZA_BANK_VISA -> ZaBankVisaFront(card = card, preset = preset)
+            CardFrontLayout.CMB_BLACK_GOLD -> CmbBlackGoldCreditFront(card = card, preset = preset)
+            CardFrontLayout.TRANSIT_OCTOPUS -> TransitOctopusFront(card = card, preset = preset)
+            CardFrontLayout.STANDARD -> StandardBankCardFront(card = card, preset = preset, hasCustomPhoto = customBitmap != null)
+        }
+    }
+}
+
+/** ① 招行经典银联储蓄卡：深红金属拉丝，右上角银联标，左侧金色芯片与非接波纹并排 */
+@Composable
+private fun CmbUnionPayDebitFront(
+    card: CardEntity,
+    preset: CardGradientPreset
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
         ) {
-            // 顶部栏：发卡行 + 别名 + 卡类型徽标
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = card.bankName.ifBlank { "招商银行" },
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = card.alias.ifBlank { "一卡通 · 储蓄卡" },
+                    color = Color.White.copy(alpha = 0.80f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            // 右上角银联矢量标（若用户改选其他卡组织则同步显示）
+            CardBrandLogo(network = card.networkEnum())
+        }
+
+        // 左侧金色 EMV 芯片 + 非接闪付波纹并排（高度还原实体招行一卡通）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                EmvChipIcon(finish = ChipFinish.GOLD)
+                ContactlessIcon(tint = Color.White.copy(alpha = 0.82f))
+            }
+            CardTypeBadge(label = card.cardTypeEnum().displayName)
+        }
+
+        // 底部卡号与有效期
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column {
+                Text(
+                    text = "••••  ••••  ••••  ${card.lastFourDigits.ifBlank { "0000" }}",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                )
+                if (card.expiryDate.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = card.bankName.ifBlank { "未命名银行" },
+                        text = "VALID THRU  ${card.expiryDate}",
+                        color = Color.White.copy(alpha = 0.68f),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+            Text(
+                text = "ALL IN ONE",
+                color = preset.accentColor.copy(alpha = 0.72f),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.4.sp
+            )
+        }
+    }
+}
+
+/** ② 招行万事达借记卡：藏蓝/黑金几何暗纹，银色芯片，右下角 Mastercard 红黄双圆标 */
+@Composable
+private fun CmbMastercardDebitFront(
+    card: CardEntity,
+    preset: CardGradientPreset
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = card.bankName.ifBlank { "招商银行" },
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = card.alias.ifBlank { "万事达借记卡" },
+                    color = preset.accentColor.copy(alpha = 0.90f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CardTypeBadge(label = card.cardTypeEnum().displayName, borderColor = preset.accentColor.copy(alpha = 0.45f))
+                ContactlessIcon(tint = preset.accentColor.copy(alpha = 0.85f))
+            }
+        }
+
+        // 银色金属芯片
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            EmvChipIcon(finish = ChipFinish.SILVER)
+            Text(
+                text = "WORLD DEBIT",
+                color = preset.accentColor.copy(alpha = 0.65f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.6.sp
+            )
+        }
+
+        // 底部：左侧卡号，右下角 Mastercard 红黄双圆标
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column {
+                Text(
+                    text = "••••  ••••  ••••  ${card.lastFourDigits.ifBlank { "0000" }}",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                )
+                if (card.expiryDate.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "VALID THRU  ${card.expiryDate}",
+                        color = Color.White.copy(alpha = 0.68f),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+            CardBrandLogo(network = card.networkEnum())
+        }
+    }
+}
+
+/** ③ 香港众安 ZA Bank Visa 卡：活力薄荷绿/青绿，左上角 ZA 标识，右侧纯白 Visa 标，简洁现代风 */
+@Composable
+private fun ZaBankVisaFront(
+    card: CardEntity,
+    preset: CardGradientPreset
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        // 顶部：左上角 ZA 现代标识 + 名称；右侧简洁非接波纹与卡类型
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ZaBrandMark()
+                Column {
+                    Text(
+                        text = card.bankName.ifBlank { "ZA Bank" },
                         color = Color.White,
-                        fontSize = 17.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = card.alias.ifBlank { card.cardTypeEnum().displayName },
-                        color = Color.White.copy(alpha = 0.80f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        text = card.alias.ifBlank { "ZA Card" },
+                        color = Color.White.copy(alpha = 0.86f),
+                        fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.28f),
-                        shape = RoundedCornerShape(999.dp),
-                        border = androidx.compose.foundation.BorderStroke(
-                            0.7.dp,
-                            Color.White.copy(alpha = 0.24f)
-                        )
-                    ) {
-                        Text(
-                            text = card.cardTypeEnum().displayName,
-                            color = Color.White.copy(alpha = 0.92f),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    ContactlessIcon()
-                }
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            ContactlessIcon(tint = Color.White.copy(alpha = 0.90f))
+        }
 
-            // 中部：EMV 金属芯片 + 还款日快速提示
+        // 中部：左侧极简银色芯片，右侧白色 Visa 标（现代数字银行风格）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EmvChipIcon(finish = ChipFinish.SILVER)
+            CardBrandLogo(network = card.networkEnum())
+        }
+
+        // 底部：轻盈留白排版，尾号与有效期
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Text(
+                text = "••••  ••••  ••••  ${card.lastFourDigits.ifBlank { "0000" }}",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.sp
+            )
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                EmvChipIcon(tintGold = preset.id != "titanium_silver")
-
-                if (card.billingDay != null && card.repaymentDay != null) {
+                if (card.expiryDate.isNotBlank()) {
                     Text(
-                        text = "账单 ${card.billingDay} 日 · 还款 ${card.repaymentDay} 日",
-                        color = Color.White.copy(alpha = 0.72f),
+                        text = card.expiryDate,
+                        color = Color.White.copy(alpha = 0.85f),
                         fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Medium
                     )
                 }
-            }
-
-            // 底部：后 4 位卡号、有效期、卡组织矢量 SVG
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Column {
-                    Text(
-                        text = "••••  ••••  ••••  ${card.lastFourDigits.ifBlank { "0000" }}",
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.sp
-                    )
-                    if (card.expiryDate.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = "VALID THRU  ${card.expiryDate}",
-                            color = Color.White.copy(alpha = 0.70f),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 0.8.sp
-                        )
-                    }
-                }
-
-                CardBrandLogo(network = card.networkEnum())
+                CardTypeBadge(label = card.cardTypeEnum().displayName, bgAlpha = 0.18f)
             }
         }
+    }
+}
+
+/** ④ 招行信用卡：尊贵黑金/深炭灰磨砂质感，配金色微光边框与暖金点缀 */
+@Composable
+private fun CmbBlackGoldCreditFront(
+    card: CardEntity,
+    preset: CardGradientPreset
+) {
+    val goldText = preset.accentColor
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = card.bankName.ifBlank { "招商银行" },
+                    color = goldText,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = card.alias.ifBlank { "尊贵黑金信用卡" },
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CardTypeBadge(
+                    label = card.cardTypeEnum().displayName,
+                    textColor = goldText,
+                    borderColor = goldText.copy(alpha = 0.55f)
+                )
+                ContactlessIcon(tint = goldText.copy(alpha = 0.85f))
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            EmvChipIcon(finish = ChipFinish.GOLD)
+            if (card.billingDay != null && card.repaymentDay != null) {
+                Text(
+                    text = "账单 ${card.billingDay} 日 · 还款 ${card.repaymentDay} 日",
+                    color = goldText.copy(alpha = 0.80f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column {
+                Text(
+                    text = "••••  ••••  ••••  ${card.lastFourDigits.ifBlank { "0000" }}",
+                    color = Color(0xFFFDF6E3),
+                    fontSize = 17.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                )
+                if (card.expiryDate.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "VALID THRU  ${card.expiryDate}",
+                        color = goldText.copy(alpha = 0.72f),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+            CardBrandLogo(network = card.networkEnum())
+        }
+    }
+}
+
+/** ⑤ 交通卡 / 八达通风格：清爽浅灰白 + 渐变彩带，隐藏银行芯片图标，保留非接波纹 */
+@Composable
+private fun TransitOctopusFront(
+    card: CardEntity,
+    preset: CardGradientPreset
+) {
+    val darkText = Color(0xFF0F172A)
+    val subText = Color(0xFF334155)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        // 顶部：卡名 + 别名 + 右上角醒目非接感应波纹（无银行芯片）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = card.bankName.ifBlank { "八达通 / 交通联合" },
+                    color = darkText,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = card.alias.ifBlank { "NFC 交通出行卡" },
+                    color = subText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.75f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(0.8.dp, Color(0xFF0F172A).copy(alpha = 0.16f))
+                ) {
+                    Text(
+                        text = "TRANSIT",
+                        color = darkText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                ContactlessIcon(tint = darkText.copy(alpha = 0.85f))
+            }
+        }
+
+        // 中部留白充分展示彩带流线（刻意隐藏银行 EMV 芯片）
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 底部：简洁卡号角标（半透明磨砂胶囊托底确保彩带上方依旧清晰）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Surface(
+                color = Color.White.copy(alpha = 0.82f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(0.6.dp, Color.White)
+            ) {
+                Text(
+                    text = "NO. •••• ${card.lastFourDigits.ifBlank { "0000" }}",
+                    color = darkText,
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            if (card.expiryDate.isNotBlank()) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = card.expiryDate,
+                        color = subText,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 通用标准银行卡正面（用于自定义卡面非纯图模式及其他配色预设） */
+@Composable
+private fun StandardBankCardFront(
+    card: CardEntity,
+    preset: CardGradientPreset,
+    hasCustomPhoto: Boolean
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = card.bankName.ifBlank { "未命名银行" },
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = card.alias.ifBlank { card.cardTypeEnum().displayName },
+                    color = Color.White.copy(alpha = 0.80f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CardTypeBadge(label = card.cardTypeEnum().displayName)
+                ContactlessIcon()
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            EmvChipIcon(
+                finish = if (hasCustomPhoto) ChipFinish.GOLD else preset.chipFinish
+            )
+            if (card.billingDay != null && card.repaymentDay != null) {
+                Text(
+                    text = "账单 ${card.billingDay} 日 · 还款 ${card.repaymentDay} 日",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column {
+                Text(
+                    text = "••••  ••••  ••••  ${card.lastFourDigits.ifBlank { "0000" }}",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                )
+                if (card.expiryDate.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "VALID THRU  ${card.expiryDate}",
+                        color = Color.White.copy(alpha = 0.70f),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.8.sp
+                    )
+                }
+            }
+            CardBrandLogo(network = card.networkEnum())
+        }
+    }
+}
+
+@Composable
+private fun CardTypeBadge(
+    label: String,
+    textColor: Color = Color.White.copy(alpha = 0.92f),
+    borderColor: Color = Color.White.copy(alpha = 0.24f),
+    bgAlpha: Float = 0.28f
+) {
+    Surface(
+        color = Color.Black.copy(alpha = bgAlpha),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(0.7.dp, borderColor)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
     }
 }
 
@@ -400,7 +884,6 @@ private fun CardBackFace(
                         )
                     )
             ) {
-                // 磁条微反光细线
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -410,7 +893,7 @@ private fun CardBackFace(
                 )
             }
 
-            // 背面核心信息区（可滚动，确保长权益备忘和众多绑定标签完整展示）
+            // 背面核心信息区（可滚动）
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -418,7 +901,6 @@ private fun CardBackFace(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 别名 + 后4位 + 有效期 + 敏感信息显隐开关
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -472,7 +954,6 @@ private fun CardBackFace(
                     }
                 }
 
-                // 账单日 / 还款日 + 年费规则
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -493,7 +974,6 @@ private fun CardBackFace(
                     }
                 }
 
-                // 返现与权益备忘
                 if (card.perksMemo.isNotBlank()) {
                     Row(
                         modifier = Modifier
@@ -526,7 +1006,6 @@ private fun CardBackFace(
                     }
                 }
 
-                // 已绑定平台标签
                 if (platforms.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -542,7 +1021,7 @@ private fun CardBackFace(
                                 Surface(
                                     color = preset.accentColor.copy(alpha = 0.16f),
                                     shape = RoundedCornerShape(6.dp),
-                                    border = androidx.compose.foundation.BorderStroke(
+                                    border = BorderStroke(
                                         0.6.dp,
                                         preset.accentColor.copy(alpha = 0.35f)
                                     )
@@ -559,7 +1038,6 @@ private fun CardBackFace(
                     }
                 }
 
-                // 客服电话（一键复制 / 调起系统拨号盘，零额外权限）
                 if (card.customerServicePhone.isNotBlank()) {
                     Row(
                         modifier = Modifier

@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +49,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -97,6 +100,7 @@ fun CardEditScreen(
     var customerServicePhone by remember { mutableStateOf(initialCard?.customerServicePhone ?: "") }
     var gradientId by remember { mutableStateOf(initialCard?.gradientId ?: CardAssets.gradientPresets.first().id) }
     var customImageFileName by remember { mutableStateOf(initialCard?.customImageFileName) }
+    var hideFrontOverlay by remember { mutableStateOf(initialCard?.hideFrontOverlay ?: false) }
 
     // 追踪本次会话新生成的临时图片，取消保存时自动清理孤儿文件
     var newlyCreatedImageFiles by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -154,6 +158,7 @@ fun CardEditScreen(
         customerServicePhone = customerServicePhone,
         gradientId = gradientId,
         customImageFileName = customImageFileName,
+        hideFrontOverlay = hideFrontOverlay && customImageFileName != null,
         sortOrder = initialCard?.sortOrder ?: 0,
         createdAt = initialCard?.createdAt ?: System.currentTimeMillis()
     )
@@ -254,8 +259,8 @@ fun CardEditScreen(
                 }
             }
 
-            // 卡面外观定制（预设渐变 + 相册自定义裁剪）
-            SectionCard(title = "卡面外观") {
+            // 卡面外观定制（精修实体卡预设 + 相册自定义裁剪 + 纯卡面图片模式）
+            SectionCard(title = "实体卡面预设与自定义") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -267,42 +272,65 @@ fun CardEditScreen(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.clickable {
-                                gradientId = preset.id
-                                customImageFileName = null
-                            }
+                            modifier = Modifier
+                                .width(78.dp)
+                                .clickable {
+                                    gradientId = preset.id
+                                    customImageFileName = null
+                                    hideFrontOverlay = false
+                                    preset.defaultNetwork?.let { selectedNetwork = it }
+                                    preset.defaultCardType?.let { selectedCardType = it }
+                                }
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
+                                    .width(76.dp)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(Brush.linearGradient(preset.colors))
                                     .border(
-                                        width = if (isSelected) 2.5.dp else 1.dp,
-                                        color = if (isSelected) WalletColors.Primary else Color.White.copy(alpha = 0.2f),
-                                        shape = CircleShape
+                                        width = if (isSelected) 2.2.dp else preset.borderWidthDp.dp,
+                                        brush = if (isSelected) {
+                                            Brush.linearGradient(listOf(WalletColors.Primary, WalletColors.Primary))
+                                        } else {
+                                            Brush.linearGradient(preset.borderColors)
+                                        },
+                                        shape = RoundedCornerShape(10.dp)
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawCardTexture(preset)
+                                }
                                 if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "已选",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.55f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "已选",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
                             }
                             Text(
                                 text = preset.name,
                                 color = if (isSelected) WalletColors.TextPrimary else WalletColors.TextSecondary,
-                                fontSize = 11.sp
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -325,11 +353,50 @@ fun CardEditScreen(
 
                     if (customImageFileName != null) {
                         OutlinedButton(
-                            onClick = { customImageFileName = null },
+                            onClick = {
+                                customImageFileName = null
+                                hideFrontOverlay = false
+                            },
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("恢复渐变", fontSize = 12.sp)
+                            Text("恢复预设", fontSize = 12.sp)
                         }
+                    }
+                }
+
+                // 上传自定义卡面图片后展示「纯卡面图片模式」开关
+                AnimatedVisibility(visible = customImageFileName != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(WalletColors.SurfaceElevated.copy(alpha = 0.72f))
+                            .border(1.dp, WalletColors.SurfaceBorder, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "隐藏正面默认文字与 Logo",
+                                color = WalletColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "纯卡面图片模式：仅完整展示上传的实体卡图，避免与图片自带 Logo 重叠（翻转背面仍可查看全部详情）",
+                                color = WalletColors.TextSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = hideFrontOverlay,
+                            onCheckedChange = { hideFrontOverlay = it }
+                        )
                     }
                 }
             }

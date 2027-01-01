@@ -49,6 +49,7 @@ data class BackupCardRecord(
     val customerServicePhone: String = "",
     val gradientId: String = "cmb_red",
     val customImageBase64: String? = null,
+    val hideFrontOverlay: Boolean = false,
     val sortOrder: Int = 0
 )
 
@@ -98,6 +99,7 @@ object BackupManager {
                     customerServicePhone = card.customerServicePhone,
                     gradientId = card.gradientId,
                     customImageBase64 = encodedImage,
+                    hideFrontOverlay = card.hideFrontOverlay,
                     sortOrder = card.sortOrder
                 )
             }
@@ -188,6 +190,7 @@ object BackupManager {
                     customerServicePhone = record.customerServicePhone,
                     gradientId = record.gradientId,
                     customImageFileName = savedImageFile,
+                    hideFrontOverlay = record.hideFrontOverlay,
                     sortOrder = record.sortOrder.takeIf { it >= 0 } ?: index,
                     createdAt = now,
                     updatedAt = now
