@@ -70,11 +70,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.walletdeck.app.data.BuiltInCardTemplate
+import com.walletdeck.app.data.BuiltInTemplateRepository
 import com.walletdeck.app.data.CardEntity
 import com.walletdeck.app.data.CardNetwork
 import com.walletdeck.app.data.CardScannerProcessor
@@ -114,12 +117,17 @@ fun CardEditScreen(
     var perksMemo by remember { mutableStateOf(initialCard?.perksMemo ?: "") }
     var customerServicePhone by remember { mutableStateOf(initialCard?.customerServicePhone ?: "") }
     var gradientId by remember { mutableStateOf(initialCard?.gradientId ?: CardAssets.gradientPresets.first().id) }
+    var builtInTemplateDrawable by remember { mutableStateOf(initialCard?.builtInTemplateDrawable) }
+    var selectedBuiltInTemplateId by remember { mutableStateOf<String?>(null) }
+    var selectedBuiltInCategory by remember { mutableStateOf("ALL") }
     var customImageFileName by remember { mutableStateOf(initialCard?.customImageFileName) }
     var hideFrontOverlay by remember { mutableStateOf(initialCard?.hideFrontOverlay ?: false) }
-    var showPureImageCornerBadge by remember { mutableStateOf(initialCard?.showPureImageCornerBadge ?: false) }
+    var showPureImageCornerBadge by remember { mutableStateOf(initialCard?.showPureImageCornerBadge ?: true) }
     var customBackStartColor by remember { mutableStateOf(initialCard?.customBackStartColor) }
     var customBackEndColor by remember { mutableStateOf(initialCard?.customBackEndColor) }
     var customAccentColor by remember { mutableStateOf(initialCard?.customAccentColor) }
+
+    val builtInTemplates = remember(context) { BuiltInTemplateRepository.getTemplates(context) }
 
     // 追踪本次会话新生成的临时图片，取消保存时自动清理孤儿文件
     var newlyCreatedImageFiles by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -135,6 +143,8 @@ fun CardEditScreen(
     // 接收「扫描实体卡」返回结果：自动启用纯图模式、应用提取主色与分类
     LaunchedEffect(pendingScanResult) {
         if (pendingScanResult != null) {
+            builtInTemplateDrawable = null
+            selectedBuiltInTemplateId = null
             customImageFileName = pendingScanResult.cardImageFileName
             newlyCreatedImageFiles = newlyCreatedImageFiles + pendingScanResult.cardImageFileName
             selectedCardType = pendingScanResult.cardType
@@ -177,6 +187,8 @@ fun CardEditScreen(
             scope.launch {
                 val savedFileName = ImageStorage.importAndCropCardImage(context, uri)
                 if (savedFileName != null) {
+                    builtInTemplateDrawable = null
+                    selectedBuiltInTemplateId = null
                     customImageFileName = savedFileName
                     newlyCreatedImageFiles = newlyCreatedImageFiles + savedFileName
                     ImageStorage.loadBitmap(context, savedFileName)?.let { bmp ->
@@ -214,9 +226,13 @@ fun CardEditScreen(
         boundPlatforms = selectedPlatforms.joinToString(","),
         customerServicePhone = customerServicePhone,
         gradientId = gradientId,
+        builtInTemplateDrawable = if (customImageFileName == null) builtInTemplateDrawable else null,
         customImageFileName = customImageFileName,
-        hideFrontOverlay = hideFrontOverlay && customImageFileName != null,
-        showPureImageCornerBadge = showPureImageCornerBadge && hideFrontOverlay && customImageFileName != null,
+        hideFrontOverlay = (hideFrontOverlay && customImageFileName != null) || (customImageFileName == null && builtInTemplateDrawable != null),
+        showPureImageCornerBadge = showPureImageCornerBadge && (
+            (customImageFileName == null && builtInTemplateDrawable != null) ||
+                (hideFrontOverlay && customImageFileName != null)
+            ),
         customBackStartColor = customBackStartColor,
         customBackEndColor = customBackEndColor,
         customAccentColor = customAccentColor,
@@ -319,8 +335,122 @@ fun CardEditScreen(
                 }
             }
 
-            // 卡面外观定制（我的扫描模板库 + 精修实体卡预设 + 拍照扫描实体卡 + 相册导入 + 纯图模式）
-            SectionCard(title = "实体卡面与我的模板库") {
+            // 1. 官方高清实体卡面模板库（assets/card_templates.json + drawable-nodpi WebP）
+            if (builtInTemplates.isNotEmpty()) {
+                SectionCard(title = "官方实体卡面模板库（${builtInTemplates.size} 款）") {
+                    val categoryTabs = listOf(
+                        "ALL" to "全部",
+                        "PRIORITY" to "常用优先",
+                        "HK_BANK" to "香港银行",
+                        "MAINLAND_BANK" to "国内银行",
+                        "TRANSIT" to "交通卡"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        categoryTabs.forEach { (catKey, catLabel) ->
+                            FilterChip(
+                                selected = selectedBuiltInCategory == catKey,
+                                onClick = { selectedBuiltInCategory = catKey },
+                                label = { Text(catLabel, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = WalletColors.Primary.copy(alpha = 0.22f),
+                                    selectedLabelColor = WalletColors.Primary
+                                ),
+                                modifier = Modifier.height(30.dp)
+                            )
+                        }
+                    }
+
+                    val visibleBuiltIn = remember(builtInTemplates, selectedBuiltInCategory) {
+                        when (selectedBuiltInCategory) {
+                            "ALL" -> builtInTemplates
+                            "PRIORITY" -> builtInTemplates.filter {
+                                it.category == "PRIORITY" || it.id in setOf("za_bank_visa", "lingnan_pass", "octopus_adult", "hefei_tong")
+                            }
+                            else -> builtInTemplates.filter { it.category == selectedBuiltInCategory }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        visibleBuiltIn.forEach { tpl ->
+                            val isSelected = customImageFileName == null && (
+                                (tpl.drawableName != null && builtInTemplateDrawable == tpl.drawableName) ||
+                                    (tpl.drawableName == null && selectedBuiltInTemplateId == tpl.id)
+                                )
+                            BuiltInTemplateTile(
+                                template = tpl,
+                                isSelected = isSelected,
+                                onClick = {
+                                    customImageFileName = null
+                                    builtInTemplateDrawable = tpl.drawableName
+                                    selectedBuiltInTemplateId = tpl.id
+                                    gradientId = tpl.fallbackGradientId
+                                    selectedCardType = tpl.cardTypeEnum()
+                                    selectedNetwork = tpl.networkEnum()
+                                    customBackStartColor = tpl.backStartArgb()
+                                    customBackEndColor = tpl.backEndArgb()
+                                    customAccentColor = tpl.accentArgb()
+                                    hideFrontOverlay = tpl.drawableName != null
+                                    if (!isEditing || bankName.isBlank()) {
+                                        bankName = tpl.bankName
+                                    }
+                                    if (!isEditing && alias.isBlank()) {
+                                        alias = tpl.name
+                                    }
+                                    if (customerServicePhone.isBlank() && tpl.customerServicePhone.isNotBlank()) {
+                                        customerServicePhone = tpl.customerServicePhone
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    // 选中官方高清卡面时，展示「保留后4位角标」轻巧开关
+                    AnimatedVisibility(visible = customImageFileName == null && builtInTemplateDrawable != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(WalletColors.SurfaceElevated.copy(alpha = 0.55f))
+                                .border(1.dp, WalletColors.SurfaceBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "右下角保留后 4 位小角标",
+                                    color = WalletColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "官方高清卡面已自动隐藏默认银行名与芯片，仅可选保留轻巧尾号角标",
+                                    color = WalletColors.TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = showPureImageCornerBadge,
+                                onCheckedChange = { showPureImageCornerBadge = it }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. 自定义扫描、我的模板库与内置渐变底色
+            SectionCard(title = "自定义扫描与我的模板库") {
                 // 扫描实体卡 / 相册选图快捷入口
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -373,6 +503,8 @@ fun CardEditScreen(
                                     scope.launch {
                                         val cloned = ImageStorage.cloneTemplateImageToCard(context, template.imageFileName)
                                         if (cloned != null) {
+                                            builtInTemplateDrawable = null
+                                            selectedBuiltInTemplateId = null
                                             customImageFileName = cloned
                                             newlyCreatedImageFiles = newlyCreatedImageFiles + cloned
                                             selectedCardType = template.cardTypeEnum()
@@ -407,7 +539,7 @@ fun CardEditScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CardAssets.gradientPresets.forEach { preset ->
-                        val isSelected = customImageFileName == null && gradientId == preset.id
+                        val isSelected = customImageFileName == null && builtInTemplateDrawable == null && gradientId == preset.id
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -415,6 +547,8 @@ fun CardEditScreen(
                                 .width(78.dp)
                                 .clickable {
                                     gradientId = preset.id
+                                    builtInTemplateDrawable = null
+                                    selectedBuiltInTemplateId = null
                                     customImageFileName = null
                                     hideFrontOverlay = false
                                     showPureImageCornerBadge = false
@@ -802,6 +936,97 @@ fun CardEditScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun BuiltInTemplateTile(
+    template: BuiltInCardTemplate,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val drawableResId = remember(template.drawableName) {
+        BuiltInTemplateRepository.resolveDrawableResId(context, template.drawableName)
+    }
+    val fallbackPreset = remember(template.fallbackGradientId) {
+        CardAssets.presetById(template.fallbackGradientId)
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .width(108.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(106.dp)
+                .height(67.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Brush.linearGradient(fallbackPreset.colors))
+                .border(
+                    width = if (isSelected) 2.2.dp else 1.dp,
+                    color = if (isSelected) WalletColors.Primary else Color.White.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(10.dp)
+                )
+        ) {
+            if (drawableResId != 0) {
+                Image(
+                    painter = painterResource(id = drawableResId),
+                    contentDescription = template.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCardTexture(fallbackPreset)
+                }
+                Surface(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                ) {
+                    Text(
+                        text = "配色",
+                        color = Color.White,
+                        fontSize = 8.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(WalletColors.Primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "已选",
+                        tint = WalletColors.OnPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = template.name,
+            color = if (isSelected) WalletColors.TextPrimary else WalletColors.TextSecondary,
+            fontSize = 10.sp,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

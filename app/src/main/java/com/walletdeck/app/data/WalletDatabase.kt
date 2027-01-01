@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [CardEntity::class, CardTemplateEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class WalletDatabase : RoomDatabase() {
@@ -61,6 +61,15 @@ abstract class WalletDatabase : RoomDatabase() {
             }
         }
 
+        /** 无损迁移 v3 -> v4：新增内置官方卡面模板资源名字段 */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE cards ADD COLUMN builtInTemplateDrawable TEXT"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: WalletDatabase? = null
 
@@ -71,7 +80,7 @@ abstract class WalletDatabase : RoomDatabase() {
                     WalletDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

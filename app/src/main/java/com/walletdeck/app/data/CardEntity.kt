@@ -70,6 +70,8 @@ data class CardEntity(
     val customerServicePhone: String = "",
     /** 内置实体卡面配色方案 ID */
     val gradientId: String = "cmb_red",
+    /** 内置官方高清平铺卡面 drawable 资源名（位于 res/drawable-nodpi/，非空时纯图铺满展示） */
+    val builtInTemplateDrawable: String? = null,
     /** 自定义卡面背景文件名（存储于 context.filesDir/card_backgrounds/ 下） */
     val customImageFileName: String? = null,
     /** 纯卡面图片模式：开启后卡片正面隐藏默认文字、芯片与卡组织 Logo，仅展示上传/扫描的卡面 */

@@ -59,12 +59,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.walletdeck.app.data.BuiltInTemplateRepository
 import com.walletdeck.app.data.CardEntity
 import com.walletdeck.app.data.ImageStorage
 
@@ -159,51 +161,68 @@ private fun CardFrontFace(
     customBitmap: Bitmap?,
     shape: RoundedCornerShape
 ) {
-    val isPureImageMode = customBitmap != null && card.hideFrontOverlay
+    val context = LocalContext.current
+    val builtInDrawableResId = remember(card.builtInTemplateDrawable) {
+        BuiltInTemplateRepository.resolveDrawableResId(context, card.builtInTemplateDrawable)
+    }
+    val useBuiltInRealArt = customBitmap == null && builtInDrawableResId != 0
+    val isPureImageMode = useBuiltInRealArt || (customBitmap != null && card.hideFrontOverlay)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. 背景层：自定义卡面图 或 精修实体卡面预设材质
-        if (customBitmap != null) {
-            Image(
-                bitmap = customBitmap.asImageBitmap(),
-                contentDescription = card.alias,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (!isPureImageMode) {
-                // 非纯图片模式时叠加轻柔文字可读遮罩
+        // 1. 背景层：用户自定义图片 > 内置官方高清平铺卡面 > 内置精修渐变材质
+        when {
+            customBitmap != null -> {
+                Image(
+                    bitmap = customBitmap.asImageBitmap(),
+                    contentDescription = card.alias,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (!isPureImageMode) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.45f),
+                                        Color.Black.copy(alpha = 0.10f),
+                                        Color.Black.copy(alpha = 0.62f)
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
+
+            useBuiltInRealArt -> {
+                Image(
+                    painter = painterResource(id = builtInDrawableResId),
+                    contentDescription = card.alias,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            else -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.45f),
-                                    Color.Black.copy(alpha = 0.10f),
-                                    Color.Black.copy(alpha = 0.62f)
-                                )
+                            Brush.linearGradient(
+                                colors = preset.colors,
+                                start = Offset.Zero,
+                                end = Offset(950f, 650f)
                             )
                         )
                 )
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = preset.colors,
-                            start = Offset.Zero,
-                            end = Offset(950f, 650f)
-                        )
-                    )
-            )
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCardTexture(preset)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCardTexture(preset)
+                }
             }
         }
 
-        // 2. 微光边缘高光描边（纯卡面图片模式同样保留柔和玻璃质感边线）
+        // 2. 微光边缘高光描边（纯图官方卡面同样保留柔和玻璃质感边线）
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -212,7 +231,7 @@ private fun CardFrontFace(
                     brush = Brush.linearGradient(
                         colors = if (isPureImageMode) {
                             listOf(
-                                Color.White.copy(alpha = 0.40f),
+                                Color.White.copy(alpha = 0.38f),
                                 Color.White.copy(alpha = 0.08f),
                                 Color.White.copy(alpha = 0.22f)
                             )
@@ -224,7 +243,7 @@ private fun CardFrontFace(
                 )
         )
 
-        // 3. 纯卡面图片模式：隐藏所有默认文字、芯片与 Logo，仅可选保留右下角轻巧尾号/角标
+        // 3. 官方高清卡面 / 纯卡面图片模式：隐藏所有默认文字、芯片与重复 Logo，仅保留可选后4位角标
         if (isPureImageMode) {
             if (card.showPureImageCornerBadge) {
                 val badgeText = when {
@@ -233,16 +252,16 @@ private fun CardFrontFace(
                     else -> card.cardTypeEnum().displayName
                 }
                 Surface(
-                    color = Color.Black.copy(alpha = 0.48f),
+                    color = Color.Black.copy(alpha = 0.52f),
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.28f)),
+                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.30f)),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(12.dp)
                 ) {
                     Text(
                         text = badgeText,
-                        color = Color.White.copy(alpha = 0.94f),
+                        color = Color.White.copy(alpha = 0.95f),
                         fontSize = 11.sp,
                         fontFamily = if (card.lastFourDigits.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
                         fontWeight = FontWeight.SemiBold,

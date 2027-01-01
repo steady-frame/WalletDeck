@@ -111,6 +111,11 @@ class CardRepository(
             boundPlatforms = "微信,支付宝,小米钱包,美团",
             customerServicePhone = "95555",
             gradientId = "cmb_red",
+            builtInTemplateDrawable = "tpl_cmb_unionpay_debit",
+            showPureImageCornerBadge = true,
+            customBackStartColor = 0xFF510C18.toInt(),
+            customBackEndColor = 0xFF16070B.toInt(),
+            customAccentColor = 0xFFFDA4AF.toInt(),
             sortOrder = 0
         ),
         CardEntity(
@@ -127,22 +132,32 @@ class CardRepository(
             boundPlatforms = "App Store,Apple Pay,AlipayHK",
             customerServicePhone = "+852 3665 3665",
             gradientId = "za_green",
+            builtInTemplateDrawable = "tpl_za_bank_visa",
+            showPureImageCornerBadge = true,
+            customBackStartColor = 0xFF064E3B.toInt(),
+            customBackEndColor = 0xFF051E19.toInt(),
+            customAccentColor = 0xFF6EE7B7.toInt(),
             sortOrder = 1
         ),
         CardEntity(
             bankName = "招商银行",
-            alias = "尊贵黑金信用卡",
+            alias = "全币种黑金 Visa Signature",
             lastFourDigits = "9012",
-            network = CardNetwork.MASTERCARD.name,
+            network = CardNetwork.VISA.name,
             cardType = CardType.CREDIT.name,
             expiryDate = "06/30",
             billingDay = 5,
             repaymentDay = 23,
-            annualFeeRule = "首年免年费，刷满 6 笔或积分抵扣免次年年费",
+            annualFeeRule = "有效期内免年费，境外免货币转换费",
             perksMemo = "生日当天 10 倍积分；境外线上消费享返现，每月 15 日前查看笔笔返现达标。",
             boundPlatforms = "支付宝,App Store,京东,Steam",
             customerServicePhone = "400-820-5555",
             gradientId = "black_gold",
+            builtInTemplateDrawable = "tpl_cmb_credit_visa",
+            showPureImageCornerBadge = true,
+            customBackStartColor = 0xFF221D15.toInt(),
+            customBackEndColor = 0xFF0B0B0D.toInt(),
+            customAccentColor = 0xFFF3C669.toInt(),
             sortOrder = 2
         )
     )
